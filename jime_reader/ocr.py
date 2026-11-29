@@ -112,7 +112,8 @@ def preprocess_for_ocr(image: Image.Image, cfg: OcrConfig) -> Image.Image:
     if cfg.scale and cfg.scale != 1.0:
         new_w = max(1, round(gray.width * cfg.scale))
         new_h = max(1, round(gray.height * cfg.scale))
-        gray = gray.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        resampling = getattr(Image, "Resampling", Image)
+        gray = gray.resize((new_w, new_h), resampling.LANCZOS)
 
     return gray
 
