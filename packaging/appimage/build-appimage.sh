@@ -45,9 +45,13 @@ mkdir -p \
   "$CACHE_DIR" \
   "$DIST_DIR"
 
-echo "==> 1/6 Copying jime_reader Python package and desktop metadata"
+echo "==> 1/6 Copying jime_reader Python package, licenses, and desktop metadata"
 cp -r "${REPO_ROOT}/jime_reader" "${APPDIR}/usr/share/jime-reader/"
 find "${APPDIR}/usr/share/jime-reader" -name "__pycache__" -type d -exec rm -rf {} +
+
+mkdir -p "${APPDIR}/usr/share/doc/jime-reader"
+cp "${REPO_ROOT}/LICENSE" "${APPDIR}/usr/share/doc/jime-reader/LICENSE"
+cp "${REPO_ROOT}/THIRD_PARTY_LICENSES.md" "${APPDIR}/usr/share/doc/jime-reader/THIRD_PARTY_LICENSES.md"
 
 cp "${SCRIPT_DIR}/AppRun" "${APPDIR}/AppRun"
 cp "${SCRIPT_DIR}/jime-reader.desktop" "${APPDIR}/jime-reader.desktop"

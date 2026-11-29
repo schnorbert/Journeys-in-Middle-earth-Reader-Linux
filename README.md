@@ -63,6 +63,8 @@ To inspect the exact cropped image sent to OCR:
 
 ---
 
-## License
+## License & Third-Party Notices
 
-MIT — based on [Journeys-in-Middle-earth-Reader](https://github.com/schnorbert/Journeys-in-Middle-earth-Reader) and [KnightDevRedEmber/GameVoiceReader](https://github.com/KnightDevRedEmber/GameVoiceReader).
+`jime_reader` is licensed under the **MIT License** ([LICENSE](LICENSE)), based on [Journeys-in-Middle-earth-Reader](https://github.com/schnorbert/Journeys-in-Middle-earth-Reader) and [KnightDevRedEmber/GameVoiceReader](https://github.com/KnightDevRedEmber/GameVoiceReader).
+
+The portable AppImage bundles third-party open-source and Creative Commons components (Tesseract OCR, Leptonica, Piper, ONNX Runtime, eSpeak NG, and the `en_GB-alan-medium` voice model). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for full licenses, attributions, and upstream source links.
