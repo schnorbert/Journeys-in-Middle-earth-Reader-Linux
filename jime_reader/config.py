@@ -3,10 +3,57 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import ast
 import os
 from pathlib import Path
-import tomllib
 from typing import Any
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # Python 3.10 fallback (e.g. Ubuntu 22.04)
+    try:
+        import tomli as tomllib  # type: ignore[import-not-found,no-redef]
+    except ModuleNotFoundError:
+        tomllib = None  # type: ignore[assignment]
+
+
+def _parse_simple_toml(text: str) -> dict[str, Any]:
+    """Minimal TOML parser for flat [section] key=value configs on Python 3.10."""
+    data: dict[str, Any] = {}
+    current: dict[str, Any] = data
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec_name = line[1:-1].strip()
+            current = data.setdefault(sec_name, {})
+            continue
+        if "=" not in line:
+            continue
+        key, val_str = line.split("=", 1)
+        key = key.strip()
+        # Strip trailing inline comment outside quotes
+        in_quote: str | None = None
+        cleaned_chars: list[str] = []
+        for ch in val_str:
+            if ch in ('"', "'") and (not cleaned_chars or cleaned_chars[-1] != "\\"):
+                if in_quote is None:
+                    in_quote = ch
+                elif in_quote == ch:
+                    in_quote = None
+            elif ch == "#" and in_quote is None:
+                break
+            cleaned_chars.append(ch)
+        val_clean = "".join(cleaned_chars).strip()
+        if val_clean == "true":
+            val: Any = True
+        elif val_clean == "false":
+            val = False
+        else:
+            val = ast.literal_eval(val_clean)
+        current[key] = val
+    return data
 
 
 def config_dir() -> Path:
@@ -106,8 +153,11 @@ def load_config(explicit_path: str | Path | None = None) -> tuple[AppConfig, Pat
     if path is None:
         return cfg, None
 
-    with path.open("rb") as f:
-        raw = tomllib.load(f)
+    if tomllib is not None:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+    else:
+        raw = _parse_simple_toml(path.read_text(encoding="utf-8"))
 
     if isinstance(raw.get("trigger"), dict):
         _apply_section(cfg.trigger, raw["trigger"])

@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from jime_reader.config import load_config
+from jime_reader.config import _parse_simple_toml, load_config
 
 
 class TestConfig(unittest.TestCase):
@@ -44,6 +44,22 @@ length_scale = 0.9
     def test_missing_explicit_config_raises(self) -> None:
         with self.assertRaises(FileNotFoundError):
             load_config("/tmp/nonexistent-jime-reader-config.toml")
+
+    def test_simple_toml_fallback_parser(self) -> None:
+        parsed = _parse_simple_toml(
+            """
+# comment
+[trigger]
+mode = "evdev" # inline comment
+delay_seconds = 1.25
+enabled = true
+count = 3
+"""
+        )
+        self.assertEqual(
+            parsed,
+            {"trigger": {"mode": "evdev", "delay_seconds": 1.25, "enabled": True, "count": 3}},
+        )
 
 
 if __name__ == "__main__":
