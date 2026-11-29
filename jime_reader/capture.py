@@ -66,6 +66,7 @@ class PipeWirePortalCapture(ScreenCapture):
         self._persist_token = persist_token
         self._token_path = config_dir() / "portal_restore_token"
         self._conn: Any = None
+        self._main_context: Any = None
         self._loop: Any = None
         self._loop_thread: threading.Thread | None = None
         self._session_handle: str | None = None
@@ -122,27 +123,47 @@ class PipeWirePortalCapture(ScreenCapture):
             outcome["results"] = results
             done.set()
 
-        sub_id = self._conn.signal_subscribe(
-            self.PORTAL_BUS,
-            self.REQUEST_IFACE,
-            "Response",
-            req_path,
-            None,
-            Gio.DBusSignalFlags.NO_MATCH_RULE,
-            _on_response,
-        )
-        try:
-            self._conn.call_sync(
-                self.PORTAL_BUS,
-                self.PORTAL_PATH,
-                self.SCREENCAST_IFACE,
-                method,
-                GLib.Variant(signature, args),
-                None,
-                Gio.DBusCallFlags.NONE,
-                -1,
-                None,
+        sub_holder: list[int] = []
+        sub_ready = threading.Event()
+
+        def _do_subscribe() -> bool:
+            sub_holder.append(
+                self._conn.signal_subscribe(
+                    self.PORTAL_BUS,
+                    self.REQUEST_IFACE,
+                    "Response",
+                    req_path,
+                    None,
+                    Gio.DBusSignalFlags.NONE,
+                    _on_response,
+                )
             )
+            sub_ready.set()
+            return False
+
+        src = GLib.Idle()
+        src.set_callback(lambda *_: _do_subscribe())
+        src.attach(self._main_context)
+        if not sub_ready.wait(timeout=5.0) or not sub_holder:
+            raise CaptureError(f"Failed to subscribe to portal response for {method}")
+        sub_id = sub_holder[0]
+
+        try:
+            try:
+                self._conn.call_sync(
+                    self.PORTAL_BUS,
+                    self.PORTAL_PATH,
+                    self.SCREENCAST_IFACE,
+                    method,
+                    GLib.Variant(signature, args),
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    -1,
+                    None,
+                )
+            except Exception as exc:
+                raise CaptureError(f"Portal D-Bus call {method} failed: {exc}") from exc
+
             if not done.wait(timeout):
                 raise CaptureError(f"Timed out waiting for portal response to {method}")
         finally:
@@ -247,10 +268,25 @@ class PipeWirePortalCapture(ScreenCapture):
                 "On Fedora: sudo dnf install pipewire-gstreamer"
             )
 
-        self._conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        self._loop = GLib.MainLoop()
-        self._loop_thread = threading.Thread(target=self._loop.run, daemon=True)
+        self._main_context = GLib.MainContext.new()
+        self._loop = GLib.MainLoop(self._main_context)
+        loop_ready = threading.Event()
+
+        def _run_loop() -> None:
+            self._main_context.push_thread_default()
+            try:
+                src = GLib.Idle()
+                src.set_callback(lambda *_: (loop_ready.set(), False)[1])
+                src.attach(self._main_context)
+                self._loop.run()
+            finally:
+                self._main_context.pop_thread_default()
+
+        self._loop_thread = threading.Thread(target=_run_loop, daemon=True)
         self._loop_thread.start()
+        loop_ready.wait(timeout=5.0)
+
+        self._conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
         token = self._load_restore_token()
         try:
@@ -279,11 +315,22 @@ class PipeWirePortalCapture(ScreenCapture):
             self.close()
             raise CaptureError("Failed to start GStreamer PipeWire pipeline")
 
-        if not self._first_frame.wait(timeout=10.0):
-            self.close()
-            raise CaptureError(
-                "Timed out waiting for the first video frame from PipeWire ScreenCast"
-            )
+        bus = self._pipeline.get_bus()
+        deadline = 10.0
+        step = 0.2
+        waited = 0.0
+        while not self._first_frame.wait(timeout=step):
+            waited += step
+            msg = bus.pop_filtered(Gst.MessageType.ERROR) if bus is not None else None
+            if msg is not None:
+                err, debug = msg.parse_error()
+                self.close()
+                raise CaptureError(f"GStreamer PipeWire error: {err.message} ({debug or ''})")
+            if waited >= deadline:
+                self.close()
+                raise CaptureError(
+                    "Timed out waiting for the first video frame from PipeWire ScreenCast"
+                )
 
     def _on_new_sample(self, sink: Any, gst_mod: Any) -> Any:
         sample = sink.emit("pull-sample")
@@ -367,6 +414,7 @@ class PipeWirePortalCapture(ScreenCapture):
             except Exception:
                 pass
             self._loop = None
+            self._main_context = None
 
 
 class GrimCapture(ScreenCapture):

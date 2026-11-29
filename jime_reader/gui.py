@@ -8,7 +8,9 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import threading
+import traceback
 from typing import Any
 
 from .capture import CaptureError, ScreenCapture, create_capture
@@ -85,6 +87,21 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
         widget.set_margin_start(px)
         widget.set_margin_end(px)
 
+    def _set_wrap(label: Any) -> None:
+        if gtk_major == 4:
+            label.set_wrap(True)
+        else:
+            label.set_line_wrap(True)
+
+    # Register SIGUSR1 safely on the main thread (never inside a worker thread!)
+    def _on_sigusr1() -> bool:
+        sess = state.get("session")
+        if sess is not None:
+            sess.schedule_read(delay=0.0)
+        return True
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, _on_sigusr1)
+
     def _build_window(app: Any) -> Any:
         if gtk_major == 4:
             win = Gtk.ApplicationWindow(application=app, title="Journeys in Middle-earth Reader")
@@ -114,7 +131,7 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
             )
         )
         status_label.set_xalign(0.0)
-        status_label.set_wrap(True)
+        _set_wrap(status_label)
         _box_append(root, status_label)
 
         def set_status(msg: str) -> None:
@@ -187,7 +204,7 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
                 )
             )
             perm_label.set_xalign(0.0)
-            perm_label.set_wrap(True)
+            _set_wrap(perm_label)
             perm_btn = Gtk.Button(label="Enable Right-Click")
 
             def _on_enable_right_click(_btn: Any) -> None:
@@ -284,62 +301,66 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
                 try:
                     cap = create_capture(cfg.capture)
                     cap.start()
+
+                    stop_ev = threading.Event()
+                    sess = ReaderSession(
+                        cfg,
+                        cap,
+                        ocr,
+                        speaker,
+                        debug_save=debug_save,
+                        verbose=verbose,
+                        on_text=set_preview,
+                    )
+                    state["capture"] = cap
+                    state["session"] = sess
+                    state["stop_event"] = stop_ev
+                    state["running"] = True
+
+                    # Write PID so keyboard shortcut `--trigger-now` (SIGUSR1) finds us
+                    pid_file_path().write_text(str(os.getpid()), encoding="utf-8")
+
+                    GLib.idle_add(start_btn.set_label, "Stop Narrating")
+                    GLib.idle_add(start_btn.set_sensitive, True)
+                    GLib.idle_add(read_btn.set_sensitive, True)
+
+                    if discover_evdev_devices():
+                        trigger_code = resolve_input_code(cfg.trigger.button)
+                        exit_code = (
+                            resolve_input_code(cfg.trigger.exit_key)
+                            if cfg.trigger.exit_key
+                            else None
+                        )
+                        set_status(
+                            f"Listening! Right-click in-game to narrate (F9 stops, delay {cfg.trigger.delay_seconds:.1f}s)."
+                        )
+
+                        def _evdev_bg() -> None:
+                            try:
+                                run_evdev_loop(
+                                    trigger_code=trigger_code,
+                                    exit_code=exit_code,
+                                    on_trigger=sess.schedule_read,
+                                    stop_event=stop_ev,
+                                )
+                            finally:
+                                if state["running"]:
+                                    stop_session()
+
+                        t = threading.Thread(target=_evdev_bg, daemon=True)
+                        state["evdev_thread"] = t
+                        t.start()
+                    else:
+                        set_status(
+                            "Connected to window! Click 'Read Now' or trigger your desktop shortcut."
+                        )
                 except CaptureError as exc:
                     set_status(f"Capture cancelled or failed: {exc}")
                     GLib.idle_add(start_btn.set_sensitive, True)
-                    return
-
-                stop_ev = threading.Event()
-                sess = ReaderSession(
-                    cfg,
-                    cap,
-                    ocr,
-                    speaker,
-                    debug_save=debug_save,
-                    verbose=verbose,
-                    on_text=set_preview,
-                )
-                state["capture"] = cap
-                state["session"] = sess
-                state["stop_event"] = stop_ev
-                state["running"] = True
-
-                # Register PID + SIGUSR1 so keyboard shortcut `--trigger-now` works
-                pid_file_path().write_text(str(os.getpid()), encoding="utf-8")
-                signal.signal(signal.SIGUSR1, lambda *_: sess.schedule_read(delay=0.0))
-
-                GLib.idle_add(start_btn.set_label, "Stop Narrating")
-                GLib.idle_add(start_btn.set_sensitive, True)
-                GLib.idle_add(read_btn.set_sensitive, True)
-
-                if discover_evdev_devices():
-                    trigger_code = resolve_input_code(cfg.trigger.button)
-                    exit_code = (
-                        resolve_input_code(cfg.trigger.exit_key) if cfg.trigger.exit_key else None
-                    )
-                    set_status(
-                        f"Listening! Right-click in-game to narrate (F9 stops, delay {cfg.trigger.delay_seconds:.1f}s)."
-                    )
-
-                    def _evdev_bg() -> None:
-                        try:
-                            run_evdev_loop(
-                                trigger_code=trigger_code,
-                                exit_code=exit_code,
-                                on_trigger=sess.schedule_read,
-                                stop_event=stop_ev,
-                            )
-                        finally:
-                            if state["running"]:
-                                stop_session()
-
-                    t = threading.Thread(target=_evdev_bg, daemon=True)
-                    state["evdev_thread"] = t
-                    t.start()
-                else:
-                    set_status(
-                        "Connected to window! Click 'Read Now' or trigger your desktop shortcut."
-                    )
+                except Exception as exc:
+                    traceback.print_exc(file=sys.stderr)
+                    set_status(f"Unexpected error: {exc}")
+                    GLib.idle_add(start_btn.set_sensitive, True)
 
             threading.Thread(target=_worker, daemon=True).start()
 
