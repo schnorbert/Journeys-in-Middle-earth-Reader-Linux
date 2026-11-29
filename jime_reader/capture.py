@@ -246,7 +246,7 @@ class PipeWirePortalCapture(ScreenCapture):
         if out_fds is None:
             raise CaptureError("OpenPipeWireRemote did not return a PipeWire file descriptor")
         fd_index = int(ret.unpack()[0])
-        pw_fd = int(out_fds.steal_fd(fd_index))
+        pw_fd = int(out_fds.get(fd_index))
         return session_handle, node_id, pw_fd
 
     def start(self) -> None:

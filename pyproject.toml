@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jime-reader"
-version = "0.1.1"
+version = "0.1.2"
 description = "Linux OCR + offline Piper TTS narrator for The Lord of the Rings: Journeys in Middle-earth"
 readme = "README.md"
 license = { text = "MIT" }
