@@ -2,10 +2,10 @@
 
 Automatically detects and reads story dialog boxes from *The Lord of the Rings: Journeys in Middle-earth* out loud on Linux using **Tesseract OCR** and **offline Piper neural TTS**—with native **Wayland (GNOME/KDE PipeWire)**, **wlroots (`grim`)**, and **X11** support.
 
-### Why this is cleaner than the Windows version
-- **Automatic black dialog box detection (any size):** Detects the game's pure-black story boxes dynamically and crops strictly inside their borders—ignoring map tiles, the `Continue` button, and HUD bars.
-- **Auto-Watch narration (zero setup):** Watches the game window and reads each new story dialog aloud automatically as soon as it appears—**no right-click permissions, no hotkeys, no browser window, no focus stealing**.
-- **100% offline neural voice:** Ships with Piper TTS and a British English narrator voice (`en_GB-alan-medium`).
+### Features
+- **Automatic dialog box detection (any size):** Detects the game's black story boxes dynamically and crops strictly inside their borders—ignoring map tiles, buttons, and HUD bars.
+- **Auto-Watch narration:** Watches the game window and reads each new story dialog aloud automatically as soon as it appears—no hotkeys or extra permissions needed.
+- **100% offline neural voice:** Bundles Piper TTS with a British English narrator voice (`en_GB-alan-medium`).
 
 ---
 
@@ -21,7 +21,7 @@ The AppImage packs the app, **Tesseract OCR**, **Piper TTS**, and the **offline 
    - Just play! Whenever a black story dialog box appears or changes, it reads it out loud automatically.
    - Use **Read Now** to replay the current box anytime, or **Stop Voice** to silence it.
 
-> **Tip:** You can also pass any CLI flag to the AppImage, e.g. `./Journeys-in-Middle-earth-Reader-x86_64.AppImage --trigger-now` for a GNOME/KDE keyboard shortcut, or `--trigger evdev` for the classic Windows-style right-click mode.
+> **Tip:** You can also pass any CLI flag to the AppImage, e.g. `./Journeys-in-Middle-earth-Reader-x86_64.AppImage --trigger-now` for a GNOME/KDE keyboard shortcut, or `--trigger evdev` for right-click trigger mode.
 
 ---
 
@@ -30,8 +30,8 @@ The AppImage packs the app, **Tesseract OCR**, **Piper TTS**, and the **offline 
 This repository includes a GitHub Actions workflow ([release-appimage.yml](.github/workflows/release-appimage.yml)) that automatically builds, smoke-tests, and attaches the portable AppImage to a GitHub Release whenever you push a version tag:
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 You can also trigger a build manually from the **Actions → Build & Release AppImage → Run workflow** button in GitHub.
