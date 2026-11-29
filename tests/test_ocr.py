@@ -94,6 +94,18 @@ class TestOcr(unittest.TestCase):
         ImageDraw.Draw(full_black).rectangle((300, 200, 500, 220), fill=(240, 240, 240))
         self.assertIsNone(detect_black_dialog_box(full_black))
 
+        # 5. Semi-transparent map bleed through the lower-right of the black box -> still full width
+        bleed = Image.new("RGB", (800, 450), color=(35, 22, 16))
+        bdraw = ImageDraw.Draw(bleed)
+        bdraw.rectangle((140, 65, 660, 175), fill=(2, 2, 2))
+        bdraw.rectangle((420, 110, 520, 172), fill=(52, 46, 28))  # map tile bleed
+        bdraw.rectangle((220, 100, 580, 110), fill=(230, 225, 210))
+        bbox = detect_black_dialog_box(bleed)
+        self.assertIsNotNone(bbox)
+        assert bbox is not None
+        self.assertLess(abs(bbox[0] - 140), 15)
+        self.assertLess(abs(bbox[2] - 660), 15)
+
     def test_box_visual_signature_detects_text_change(self) -> None:
         img1 = Image.new("RGB", (600, 300), color=(2, 2, 2))
         ImageDraw.Draw(img1).rectangle((100, 60, 500, 80), fill=(240, 240, 240))

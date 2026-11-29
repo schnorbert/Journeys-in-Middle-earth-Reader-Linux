@@ -71,7 +71,11 @@ class RawRGBFrame:
                 total += luma
                 idx += 1
 
-        if ocr_cfg.auto_invert_dark and gray and (total / len(gray)) < ocr_cfg.dark_threshold:
+        if box is not None:
+            # Erase faint semi-transparent map bleed (<70) and invert to crisp black-on-white
+            for i, v in enumerate(gray):
+                gray[i] = 255 if v <= 70 else max(0, 255 - ((v - 70) * 255) // 165)
+        elif ocr_cfg.auto_invert_dark and gray and (total / len(gray)) < ocr_cfg.dark_threshold:
             for i in range(len(gray)):
                 gray[i] = 255 - gray[i]
 
@@ -181,7 +185,8 @@ def detect_black_dialog_box(frame: Any) -> tuple[int, int, int, int] | None:
     best_area = 0
     for by1, by2 in bands:
         bh = by2 - by1
-        col_thresh = bh * 0.40
+        # Border walls have 0% pure black; even columns over a semi-transparent map tile have >= 15%
+        col_thresh = max(2, int(bh * 0.15))
         cur_l: int | None = None
         best_l, best_r = 0, 0
         for sx in range(sw):
@@ -222,7 +227,7 @@ def detect_black_dialog_box(frame: Any) -> tuple[int, int, int, int] | None:
 
         total_cells = bw * rh
         black_cells = sum(sum(grid[sy][best_l:best_r]) for sy in range(ry1, ry2))
-        if black_cells < total_cells * 0.45:
+        if black_cells < total_cells * 0.35:
             continue
 
         # Confirm light-colored text exists inside the black box (ignore empty black panels)
@@ -293,16 +298,24 @@ def crop_region(image: Image.Image, cfg: CaptureConfig) -> Image.Image:
     return image.crop((left, top, right, bottom))
 
 
-def preprocess_for_ocr(image: Image.Image, cfg: OcrConfig) -> Image.Image:
-    """Convert to grayscale, optionally invert dark themes, enhance contrast, and upscale."""
+def preprocess_for_ocr(
+    image: Image.Image,
+    cfg: OcrConfig,
+    *,
+    is_black_dialog: bool = False,
+) -> Image.Image:
+    """Convert to grayscale, clean/invert dark dialog boxes, enhance contrast, and upscale."""
     gray = image.convert("L")
 
-    if cfg.auto_invert_dark:
-        mean_luma = ImageStat.Stat(gray).mean[0]
-        if mean_luma < cfg.dark_threshold:
-            gray = ImageOps.invert(gray)
-
-    gray = ImageOps.autocontrast(gray, cutoff=1)
+    if is_black_dialog:
+        # Clamp semi-transparent map bleed (<= 70) to pure background and invert to black-on-white
+        gray = gray.point(lambda v: 255 if v <= 70 else max(0, 255 - ((v - 70) * 255) // 165))
+    else:
+        if cfg.auto_invert_dark:
+            mean_luma = ImageStat.Stat(gray).mean[0]
+            if mean_luma < cfg.dark_threshold:
+                gray = ImageOps.invert(gray)
+        gray = ImageOps.autocontrast(gray, cutoff=1)
 
     if cfg.scale and cfg.scale != 1.0:
         new_w = max(1, round(gray.width * cfg.scale))
@@ -385,7 +398,9 @@ class TesseractOCR:
                 if resolved_box is not None
                 else crop_region(frame, self._capture_cfg)
             )
-            processed = preprocess_for_ocr(cropped, self._ocr_cfg)
+            processed = preprocess_for_ocr(
+                cropped, self._ocr_cfg, is_black_dialog=(resolved_box is not None)
+            )
 
             if debug_save_path is not None:
                 processed.save(debug_save_path)
