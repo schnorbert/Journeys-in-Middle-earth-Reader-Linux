@@ -41,36 +41,6 @@ Download the package for your distro from the **[Releases](https://github.com/sc
 
 ---
 
-## Building Releases
-
-Pushing a version tag automatically builds, smoke-tests, and attaches `.rpm`, `.deb`, and `.AppImage` packages to a GitHub Release via [release-appimage.yml](.github/workflows/release-appimage.yml):
-
-```bash
-git tag v1.1.0
-git push origin v1.1.0
-```
-
-You can also build locally:
-```bash
-./packaging/appimage/build-appimage.sh
-./packaging/deb/build-deb.sh
-./packaging/rpm/build-rpm.sh
-```
-
----
-
-## Running from Source
-
-```bash
-./install.sh
-./jime-reader --gui        # Desktop window (Auto-Watch enabled)
-./jime-reader              # Terminal Auto-Watch mode
-```
-
-Copy `config.toml.example` to `config.toml` (or `~/.config/jime-reader/config.toml`) to customize OCR language, watch polling interval, speaking speed, or fallback crop coordinates.
-
----
-
 ## License & Third-Party Notices
 
 `jime_reader` is licensed under the **MIT License** ([LICENSE](LICENSE)), based on [Journeys-in-Middle-earth-Reader](https://github.com/schnorbert/Journeys-in-Middle-earth-Reader) and [KnightDevRedEmber/GameVoiceReader](https://github.com/KnightDevRedEmber/GameVoiceReader).
