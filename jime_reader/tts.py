@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +26,12 @@ def find_piper_binary(configured: str = "") -> Path | None:
         if found:
             return Path(found)
         raise TtsError(f"Configured piper binary not found: {configured}")
+
+    env_bin = os.environ.get("JIME_PIPER_BIN", "").strip()
+    if env_bin:
+        p = Path(env_bin).expanduser()
+        if p.is_file():
+            return p
 
     candidates = [
         repo_root() / "piper" / "piper",
@@ -50,6 +57,12 @@ def find_piper_model(configured: str = "") -> Path | None:
         if p.is_file():
             return p
         raise TtsError(f"Configured Piper voice model not found: {configured}")
+
+    env_model = os.environ.get("JIME_PIPER_MODEL", "").strip()
+    if env_model:
+        p = Path(env_model).expanduser()
+        if p.is_file():
+            return p
 
     search_dirs = [
         repo_root() / "models",

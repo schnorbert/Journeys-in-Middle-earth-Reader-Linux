@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 import signal
 import sys
@@ -36,6 +37,7 @@ class ReaderSession:
         *,
         debug_save: Path | None = None,
         verbose: bool = False,
+        on_text: Callable[[str], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._capture = capture
@@ -43,6 +45,7 @@ class ReaderSession:
         self._speaker = speaker
         self._debug_save = debug_save
         self._verbose = verbose
+        self._on_text = on_text
 
         self._lock = threading.Lock()
         self._timer: threading.Timer | None = None
@@ -95,6 +98,8 @@ class ReaderSession:
             if len(preview) > 120:
                 preview = preview[:117] + "..."
             print(f"[jime-reader] Reading: {preview}", flush=True)
+            if self._on_text is not None:
+                self._on_text(text)
             self._speaker.speak(text)
             return text
 
@@ -157,6 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Delete saved Wayland ScreenCast restore token before starting",
     )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Open the desktop app window (used automatically when double-clicking the AppImage)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging")
     return parser
 
@@ -201,6 +211,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if cfg_path and args.verbose:
         print(f"[jime-reader] Loaded config: {cfg_path}")
+
+    if args.gui:
+        from .gui import launch_gui
+
+        return launch_gui(cfg, debug_save=args.debug_save, verbose=args.verbose)
 
     try:
         speaker = Speaker(cfg.tts)

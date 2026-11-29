@@ -13,9 +13,13 @@ import threading
 import uuid
 from typing import Any
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover
+    Image = None  # type: ignore[assignment]
 
 from .config import CaptureConfig, config_dir
+from .ocr import RawRGBFrame
 
 
 class CaptureError(RuntimeError):
@@ -317,7 +321,9 @@ class PipeWirePortalCapture(ScreenCapture):
                 f"Unexpected frame buffer size: got {len(raw)} bytes for {width}x{height} RGBx"
             )
         stride = len(raw) // height
-        return Image.frombytes("RGB", (width, height), raw, "raw", "RGBX", stride, 1)
+        if Image is not None:
+            return Image.frombytes("RGB", (width, height), raw, "raw", "RGBX", stride, 1)
+        return RawRGBFrame(width, height, raw, stride)
 
     def close(self) -> None:
         try:

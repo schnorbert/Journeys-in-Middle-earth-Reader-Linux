@@ -1,13 +1,20 @@
 import json
+import os
 import tempfile
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from PIL import Image
 
 from jime_reader.cli import ReaderSession
 from jime_reader.config import AppConfig
-from jime_reader.tts import build_raw_player_cmd, read_model_sample_rate
+from jime_reader.tts import (
+    build_raw_player_cmd,
+    find_piper_binary,
+    find_piper_model,
+    read_model_sample_rate,
+)
 
 
 class _FakeCapture:
@@ -64,6 +71,19 @@ class TestTtsAndSession(unittest.TestCase):
         session.read_now()
         session.read_now()
         self.assertEqual(speaker.spoken, ["Shadow approaches.", "New chapter."])
+
+    def test_appimage_env_var_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "piper"
+            fake_model = Path(tmp) / "en_GB-alan-medium.onnx"
+            fake_bin.write_bytes(b"#!/bin/sh\n")
+            fake_model.write_bytes(b"onnx")
+            with mock.patch.dict(
+                os.environ,
+                {"JIME_PIPER_BIN": str(fake_bin), "JIME_PIPER_MODEL": str(fake_model)},
+            ):
+                self.assertEqual(find_piper_binary(), fake_bin)
+                self.assertEqual(find_piper_model(), fake_model)
 
 
 if __name__ == "__main__":

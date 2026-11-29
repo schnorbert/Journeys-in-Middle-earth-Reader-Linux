@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Keep bundled tools isolated in PATH & explicit env vars without overriding
+# global LD_LIBRARY_PATH, so host Python/GTK/GStreamer/PipeWire work cleanly
+# across Fedora, Ubuntu, Arch, and SteamOS.
+export PATH="${HERE}/usr/bin:${PATH}"
+export JIME_TESSERACT_BIN="${HERE}/usr/bin/tesseract"
+export JIME_PIPER_BIN="${HERE}/opt/piper/piper"
+export JIME_PIPER_MODEL="${HERE}/opt/models/en_GB-alan-medium.onnx"
+export PYTHONPATH="${HERE}/usr/share/jime-reader${PYTHONPATH:+:${PYTHONPATH}}"
+
+# When launched with no arguments on a desktop session (e.g. double-clicked),
+# open the friendly desktop window. CLI flags always pass straight through.
+if [[ "$#" -eq 0 && -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
+  exec python3 -m jime_reader --gui
+fi
+
+exec python3 -m jime_reader "$@"

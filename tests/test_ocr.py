@@ -3,7 +3,7 @@ import unittest
 from PIL import Image
 
 from jime_reader.config import CaptureConfig, OcrConfig
-from jime_reader.ocr import clean_ocr_text, crop_region, preprocess_for_ocr
+from jime_reader.ocr import RawRGBFrame, clean_ocr_text, crop_region, preprocess_for_ocr
 
 
 class TestOcr(unittest.TestCase):
@@ -37,6 +37,19 @@ class TestOcr(unittest.TestCase):
             "The road winds through darkened woods toward the hills.\n\n"
             "A lantern flickers ahead. Prepare for battle.",
         )
+
+    def test_raw_rgb_frame_pgm_fallback(self) -> None:
+        # 10x10 dark RGBx image -> cropped & inverted & 2x upscaled into valid P5 PGM
+        raw = bytes([10, 10, 10, 255] * 100)
+        frame = RawRGBFrame(10, 10, raw, stride=40)
+        pgm = frame.to_grayscale_pgm(
+            CaptureConfig(x=0.0, y=0.0, width=1.0, height=1.0),
+            OcrConfig(scale=2.0, auto_invert_dark=True),
+        )
+        self.assertTrue(pgm.startswith(b"P5\n20 20\n255\n"))
+        pixels = pgm.split(b"\n", 3)[3]
+        self.assertEqual(len(pixels), 20 * 20)
+        self.assertGreater(pixels[0], 200)
 
 
 if __name__ == "__main__":

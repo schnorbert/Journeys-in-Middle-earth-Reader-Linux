@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Journeys in Middle-earth Reader
+Comment=Offline OCR + Piper voice narrator for The Lord of the Rings: Journeys in Middle-earth
+Exec=jime-reader
+Icon=jime-reader
+Terminal=false
+Categories=Game;Utility;AudioVideo;
+StartupNotify=true
