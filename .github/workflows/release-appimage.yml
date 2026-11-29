@@ -1,4 +1,4 @@
-name: Build & Release AppImage
+name: Build & Release Linux Packages
 
 on:
   push:
@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 jobs:
-  build-appimage:
+  build-packages:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -32,44 +32,64 @@ jobs:
             tesseract-ocr \
             tesseract-ocr-eng \
             python3-pil \
+            rpm \
             curl \
             file
 
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
-      - name: Build portable AppImage
+      - name: Build AppImage, .deb, and .rpm
         env:
           VOICE_NAME: ${{ inputs.voice_name || 'en_GB-alan-medium' }}
           VOICE_URL_PATH: ${{ inputs.voice_url_path || 'en/en_GB/alan/medium' }}
         run: |
-          chmod +x packaging/appimage/build-appimage.sh
+          chmod +x \
+            packaging/appimage/build-appimage.sh \
+            packaging/deb/build-deb.sh \
+            packaging/rpm/build-rpm.sh
           ./packaging/appimage/build-appimage.sh
+          ./packaging/deb/build-deb.sh
+          ./packaging/rpm/build-rpm.sh
 
-      - name: Smoke-test AppImage
+      - name: Smoke-test all packages
         run: |
           APPIMAGE="dist/Journeys-in-Middle-earth-Reader-x86_64.AppImage"
           "$APPIMAGE" --appimage-extract-and-run --version
           "$APPIMAGE" --appimage-extract-and-run --help >/dev/null
-          # Extract and verify bundled Tesseract, Piper, and voice model work standalone
           "$APPIMAGE" --appimage-extract >/dev/null
           ./squashfs-root/usr/bin/tesseract --version
           ./squashfs-root/usr/bin/piper --help >/dev/null
           ls -lh ./squashfs-root/opt/models/*.onnx
           rm -rf squashfs-root
 
-      - name: Generate SHA256 checksum
+          DEB_FILE="$(ls dist/jime-reader_*.deb)"
+          dpkg-deb -I "$DEB_FILE"
+          dpkg-deb -c "$DEB_FILE" | grep -q "/usr/bin/jime-reader"
+          dpkg-deb -c "$DEB_FILE" | grep -q "/usr/lib/jime-reader/piper/piper"
+          dpkg-deb -c "$DEB_FILE" | grep -q "\.onnx"
+
+          RPM_FILE="$(ls dist/jime-reader-*.rpm)"
+          rpm -qp --info "$RPM_FILE"
+          rpm -qp --requires "$RPM_FILE"
+          rpm -qpl "$RPM_FILE" | grep -q "/usr/bin/jime-reader"
+          rpm -qpl "$RPM_FILE" | grep -q "/usr/lib/jime-reader/piper/piper"
+          rpm -qpl "$RPM_FILE" | grep -q "\.onnx"
+
+      - name: Generate SHA256 checksums
         run: |
           cd dist
-          sha256sum Journeys-in-Middle-earth-Reader-x86_64.AppImage > SHA256SUMS.txt
+          sha256sum Journeys-in-Middle-earth-Reader-x86_64.AppImage jime-reader_*.deb jime-reader-*.rpm > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Upload AppImage artifact
+      - name: Upload package artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Journeys-in-Middle-earth-Reader-x86_64-AppImage
+          name: jime-reader-linux-packages
           path: |
             dist/Journeys-in-Middle-earth-Reader-x86_64.AppImage
+            dist/jime-reader_*.deb
+            dist/jime-reader-*.rpm
             dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release (on tag push)
@@ -79,4 +99,6 @@ jobs:
           generate_release_notes: true
           files: |
             dist/Journeys-in-Middle-earth-Reader-x86_64.AppImage
+            dist/jime-reader_*.deb
+            dist/jime-reader-*.rpm
             dist/SHA256SUMS.txt
