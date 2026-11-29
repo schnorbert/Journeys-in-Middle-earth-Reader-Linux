@@ -1,8 +1,11 @@
 # The Lord of the Rings: Journeys in Middle-earth Companion App Narrator (Linux)
 
-Reads story text from *The Lord of the Rings: Journeys in Middle-earth* out loud on Linux using **Tesseract OCR** and **offline Piper neural TTS**—with native **Wayland (GNOME/KDE PipeWire)**, **wlroots (`grim`)**, and **X11** support.
+Automatically detects and reads story dialog boxes from *The Lord of the Rings: Journeys in Middle-earth* out loud on Linux using **Tesseract OCR** and **offline Piper neural TTS**—with native **Wayland (GNOME/KDE PipeWire)**, **wlroots (`grim`)**, and **X11** support.
 
-Unlike the Windows AutoHotkey version (which switches to Microsoft Edge to trigger Read Aloud), this Linux narrator speaks directly in the background with **zero focus stealing**, **no browser window**, and **100% offline neural voices**.
+### Why this is cleaner than the Windows version
+- **Automatic black dialog box detection (any size):** Detects the game's pure-black story boxes dynamically and crops strictly inside their borders—ignoring map tiles, the `Continue` button, and HUD bars.
+- **Auto-Watch narration (zero setup):** Watches the game window and reads each new story dialog aloud automatically as soon as it appears—**no right-click permissions, no hotkeys, no browser window, no focus stealing**.
+- **100% offline neural voice:** Ships with Piper TTS and a British English narrator voice (`en_GB-alan-medium`).
 
 ---
 
@@ -15,9 +18,10 @@ The AppImage packs the app, **Tesseract OCR**, **Piper TTS**, and the **offline 
 3. **Double-click** the file to open the narrator window:
    - Click **Test Voice** to hear the offline narrator immediately.
    - Click **Start Narrating** and pick the *Journeys in Middle-earth* window.
-   - *(Optional, one-time)* Click **Enable Right-Click** inside the window and log out/in once so right-clicking in-game narrates automatically just like on Windows (or use the **Read Now** button / a desktop shortcut).
+   - Just play! Whenever a black story dialog box appears or changes, it reads it out loud automatically.
+   - Use **Read Now** to replay the current box anytime, or **Stop Voice** to silence it.
 
-> **Tip:** You can also pass any CLI flag to the AppImage, e.g. `./Journeys-in-Middle-earth-Reader-x86_64.AppImage --trigger-now` for a GNOME/KDE keyboard shortcut.
+> **Tip:** You can also pass any CLI flag to the AppImage, e.g. `./Journeys-in-Middle-earth-Reader-x86_64.AppImage --trigger-now` for a GNOME/KDE keyboard shortcut, or `--trigger evdev` for the classic Windows-style right-click mode.
 
 ---
 
@@ -26,8 +30,8 @@ The AppImage packs the app, **Tesseract OCR**, **Piper TTS**, and the **offline 
 This repository includes a GitHub Actions workflow ([release-appimage.yml](.github/workflows/release-appimage.yml)) that automatically builds, smoke-tests, and attaches the portable AppImage to a GitHub Release whenever you push a version tag:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 You can also trigger a build manually from the **Actions → Build & Release AppImage → Run workflow** button in GitHub.
@@ -43,51 +47,18 @@ The finished file is written to `dist/Journeys-in-Middle-earth-Reader-<arch>.App
 
 ## Running from Source (Developers / Custom Setup)
 
-### 1. Install dependencies, Piper, and a narrator voice
-
 ```bash
 ./install.sh
+./jime-reader --gui        # Desktop window (Auto-Watch enabled)
+./jime-reader              # Terminal Auto-Watch mode
 ```
 
-Test the voice immediately:
+### Configuration & Tuning
+Copy `config.toml.example` to `config.toml` (or `~/.config/jime-reader/config.toml`) to customize OCR language, watch polling interval, speaking speed, or fallback crop coordinates.
+
+To inspect the exact cropped image sent to OCR:
 ```bash
-./jime-reader --test-tts "The shadow lengthens across Eriador."
-```
-
-### 2. Launch the desktop window or CLI
-
-```bash
-# Open the desktop window
-./jime-reader --gui
-
-# Or run in the terminal (right-click to narrate, F9 to quit)
-./jime-reader
-```
-
-### 3. Global right-click vs. Desktop Keyboard Shortcut
-
-- **Global right-click (exact Windows behavior):** add yourself to the `input` group once and log out/in:
-  ```bash
-  sudo usermod -aG input $USER
-  ```
-- **Without `input` group:** start the narrator (`--gui` or `--trigger signal`) and bind a GNOME/KDE keyboard shortcut to:
-  ```bash
-  /path/to/jime-reader --trigger-now
-  ```
-
----
-
-## Configuration & Tuning
-
-Copy `config.toml.example` to `config.toml` (or `~/.config/jime-reader/config.toml`) to customize:
-- **Crop region** (`x`, `y`, `width`, `height` — defaults to the Windows `70% × 52%` middle band)
-- **Trigger button & delay** (`right_click`, `middle_click`, `side_back`, `delay_seconds`)
-- **OCR language** (`eng`, `deu`, `fra`, `spa`, etc.)
-- **Speaking speed & pause** (`length_scale`, `sentence_silence`)
-
-Inspect the exact cropped image sent to OCR:
-```bash
-./jime-reader --debug-save /tmp/jime-crop.png -v
+./jime-reader --gui --debug-save /tmp/jime-crop.png
 ```
 
 ---

@@ -1,19 +1,24 @@
 # Copy to config.toml (or ~/.config/jime-reader/config.toml) to customize.
 
 [trigger]
+# "watch"  - Automatically detects and reads black story dialog boxes as they appear (recommended!).
+#            Works out of the box with zero input-group setup or hotkeys.
 # "evdev"  - Global right-click listener (like the Windows AHK script; F9 exits).
 #            Requires membership in the `input` group (sudo usermod -aG input $USER).
 # "signal" - Wait for `jime-reader --trigger-now` (bind to a GNOME/KDE keyboard shortcut).
 # "manual" - Press Enter in the terminal to read.
-# "auto"   - Uses evdev if /dev/input is readable, otherwise falls back to signal+manual.
-mode = "auto"
+# "auto"   - Same as "watch".
+mode = "watch"
 
-# Input button/key names when mode = "evdev" (or "auto"):
+# How often (seconds) watch mode checks the game window for a new black dialog box.
+watch_interval_seconds = 0.45
+
+# Input button/key names when mode = "evdev":
 # Options: "right_click", "middle_click", "side_back", "side_forward", or any evdev code integer.
 button = "right_click"
 exit_key = "f9"
 
-# Delay (seconds) after clicking before taking the screenshot, so dialog popups finish opening.
+# Delay (seconds) after clicking in evdev mode before taking the screenshot.
 delay_seconds = 1.5
 
 [capture]
@@ -23,8 +28,10 @@ delay_seconds = 1.5
 # "x11"      - Force X11 capture (maim / scrot / ImageMagick import).
 backend = "auto"
 
-# Normalized capture region matching the Windows script:
-# 70% width centered horizontally, 52% height starting 14% from the top (below the HUD).
+# Automatically locate the pure-black story dialog box of any size before OCR.
+auto_detect_black_box = true
+
+# Fallback normalized capture region (used if auto_detect_black_box = false or manual Read Now on non-game windows):
 x = 0.15
 y = 0.14
 width = 0.70

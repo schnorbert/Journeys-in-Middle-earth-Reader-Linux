@@ -13,7 +13,7 @@ import time
 from . import __version__
 from .capture import CaptureError, ScreenCapture, create_capture
 from .config import AppConfig, config_dir, load_config
-from .ocr import OcrError, TesseractOCR
+from .ocr import OcrError, TesseractOCR, box_visual_signature, detect_black_dialog_box
 from .trigger import (
     discover_evdev_devices,
     pid_file_path,
@@ -73,12 +73,23 @@ class ReaderSession:
                 self._timer.cancel()
                 self._timer = None
 
-    def read_now(self) -> str:
+    def read_now(
+        self,
+        *,
+        force: bool = False,
+        box: tuple[int, int, int, int] | None = None,
+        require_black_box: bool = False,
+    ) -> str:
         """Capture the current frame, run OCR, and narrate any recognized text."""
         with self._ocr_lock:
             try:
                 frame = self._capture.grab()
-                text = self._ocr.extract_text(frame, debug_save_path=self._debug_save)
+                text = self._ocr.extract_text(
+                    frame,
+                    debug_save_path=self._debug_save,
+                    box=box,
+                    require_black_box=require_black_box,
+                )
             except (CaptureError, OcrError) as exc:
                 print(f"[jime-reader] Error: {exc}", file=sys.stderr, flush=True)
                 return ""
@@ -88,7 +99,7 @@ class ReaderSession:
                     print("[jime-reader] No text detected in capture region.", flush=True)
                 return ""
 
-            if self._cfg.ocr.skip_duplicate and text == self._last_text:
+            if not force and self._cfg.ocr.skip_duplicate and text == self._last_text:
                 if self._verbose:
                     print("[jime-reader] Skipping duplicate text.", flush=True)
                 return text
@@ -103,6 +114,60 @@ class ReaderSession:
             self._speaker.speak(text)
             return text
 
+    def run_watch_loop(
+        self,
+        stop_event: threading.Event,
+        *,
+        is_enabled: Callable[[], bool] | None = None,
+    ) -> None:
+        """Continuously watch the captured window and auto-read new black story boxes."""
+        interval = max(0.15, float(self._cfg.trigger.watch_interval_seconds))
+        last_read_sig: str | None = None
+        pending_sig: str | None = None
+        absent_polls = 0
+
+        while not stop_event.is_set():
+            if is_enabled is not None and not is_enabled():
+                pending_sig = None
+                stop_event.wait(timeout=interval)
+                continue
+
+            try:
+                frame = self._capture.grab()
+            except CaptureError as exc:
+                if self._verbose:
+                    print(f"[jime-reader] Watch grab error: {exc}", file=sys.stderr, flush=True)
+                stop_event.wait(timeout=interval)
+                continue
+
+            box = detect_black_dialog_box(frame)
+            if box is None:
+                pending_sig = None
+                absent_polls += 1
+                # After dialog disappears for ~1s, allow re-reading if the same box reappears later
+                if absent_polls >= 2:
+                    last_read_sig = None
+                    self._last_text = ""
+                stop_event.wait(timeout=interval)
+                continue
+
+            absent_polls = 0
+            sig = box_visual_signature(frame, box)
+            if sig == last_read_sig:
+                pending_sig = None
+                stop_event.wait(timeout=interval)
+                continue
+
+            # Require 2 consecutive matching polls so fade-in animations finish cleanly
+            if sig == pending_sig:
+                last_read_sig = sig
+                pending_sig = None
+                self.read_now(force=False, box=box, require_black_box=True)
+            else:
+                pending_sig = sig
+
+            stop_event.wait(timeout=interval)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -116,8 +181,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-c", "--config", type=Path, help="Path to config.toml")
     parser.add_argument(
         "--trigger",
-        choices=("auto", "evdev", "signal", "manual"),
-        help="Trigger mode (default from config: auto)",
+        choices=("watch", "auto", "evdev", "signal", "manual"),
+        help="Trigger mode (default from config: watch)",
+    )
+    parser.add_argument(
+        "--no-black-box",
+        action="store_true",
+        help="Disable automatic black dialog box detection and use the fixed crop region",
     )
     parser.add_argument(
         "--button",
@@ -198,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.trigger:
         cfg.trigger.mode = args.trigger
+    if args.no_black_box:
+        cfg.capture.auto_detect_black_box = False
     if args.button:
         cfg.trigger.button = args.button
     if args.delay is not None:
@@ -273,7 +345,9 @@ def main(argv: list[str] | None = None) -> int:
             pid_path.write_text(str(os_getpid()), encoding="utf-8")
 
             def _on_sigusr1(_signum: int, _frame: object) -> None:
-                session.schedule_read(delay=0.0)
+                threading.Thread(
+                    target=lambda: session.read_now(force=True), daemon=True
+                ).start()
 
             def _on_stop(_signum: int, _frame: object) -> None:
                 stop_event.set()
@@ -283,19 +357,13 @@ def main(argv: list[str] | None = None) -> int:
             signal.signal(signal.SIGTERM, _on_stop)
 
             mode = cfg.trigger.mode.lower()
-            if mode == "auto":
-                mode = "evdev" if discover_evdev_devices() else "manual"
-                if mode == "manual":
-                    print(
-                        "[jime-reader] Note: /dev/input is not readable (not in 'input' group). "
-                        "Using terminal/shortcut mode."
-                    )
-                    print(
-                        "[jime-reader] For global right-click on Wayland, run: "
-                        "sudo usermod -aG input $USER (then re-login)."
-                    )
-
-            if mode == "evdev":
+            if mode in ("auto", "watch"):
+                print(
+                    "[jime-reader] Watching for black story dialog boxes automatically! "
+                    "(Ctrl+C to quit, or trigger manually via `jime-reader --trigger-now`.)"
+                )
+                session.run_watch_loop(stop_event)
+            elif mode == "evdev":
                 trigger_code = resolve_input_code(cfg.trigger.button)
                 exit_code = (
                     resolve_input_code(cfg.trigger.exit_key) if cfg.trigger.exit_key else None
@@ -316,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
                     "`jime-reader --trigger-now` (type 'q' + Enter or Ctrl+C to quit)."
                 )
                 run_manual_loop(
-                    on_trigger=lambda: session.schedule_read(delay=0.0),
+                    on_trigger=lambda: session.read_now(force=True),
                     stop_event=stop_event,
                 )
             else:

@@ -26,7 +26,14 @@ class _FakeOCR:
     def __init__(self, outputs: list[str]) -> None:
         self._outputs = list(outputs)
 
-    def extract_text(self, _frame: Image.Image, *, debug_save_path: Path | None = None) -> str:
+    def extract_text(
+        self,
+        _frame: Image.Image,
+        *,
+        debug_save_path: Path | None = None,
+        box: tuple[int, int, int, int] | None = None,
+        require_black_box: bool = False,
+    ) -> str:
         return self._outputs.pop(0) if self._outputs else ""
 
 

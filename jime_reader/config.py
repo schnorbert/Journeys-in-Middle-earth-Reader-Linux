@@ -79,15 +79,17 @@ def repo_root() -> Path:
 
 @dataclass
 class TriggerConfig:
-    mode: str = "auto"  # auto | evdev | signal | manual
+    mode: str = "watch"  # watch | auto | evdev | signal | manual
     button: str | int = "right_click"
     exit_key: str | int = "f9"
     delay_seconds: float = 1.5
+    watch_interval_seconds: float = 0.45
 
 
 @dataclass
 class CaptureConfig:
     backend: str = "auto"  # auto | pipewire | grim | x11
+    auto_detect_black_box: bool = True
     x: float = 0.15
     y: float = 0.14
     width: float = 0.70

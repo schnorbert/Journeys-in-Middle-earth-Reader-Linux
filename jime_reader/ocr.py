@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -37,12 +38,21 @@ class RawRGBFrame:
         self.rgbx_bytes = rgbx_bytes
         self.stride = stride
 
-    def to_grayscale_pgm(self, cfg: CaptureConfig, ocr_cfg: OcrConfig) -> bytes:
+    def to_grayscale_pgm(
+        self,
+        cfg: CaptureConfig,
+        ocr_cfg: OcrConfig,
+        *,
+        box: tuple[int, int, int, int] | None = None,
+    ) -> bytes:
         w, h = self.size
-        left = max(0, min(w - 1, round(w * cfg.x)))
-        top = max(0, min(h - 1, round(h * cfg.y)))
-        right = max(left + 1, min(w, round(w * (cfg.x + cfg.width))))
-        bottom = max(top + 1, min(h, round(h * (cfg.y + cfg.height))))
+        if box is not None:
+            left, top, right, bottom = box
+        else:
+            left = max(0, min(w - 1, round(w * cfg.x)))
+            top = max(0, min(h - 1, round(h * cfg.y)))
+            right = max(left + 1, min(w, round(w * (cfg.x + cfg.width))))
+            bottom = max(top + 1, min(h, round(h * (cfg.y + cfg.height))))
 
         crop_w = right - left
         crop_h = bottom - top
@@ -86,6 +96,191 @@ class RawRGBFrame:
 
         header = f"P5\n{crop_w} {crop_h}\n255\n".encode("ascii")
         return header + bytes(gray)
+
+
+def _sample_rgb(frame: Any, x: int, y: int) -> tuple[int, int, int]:
+    if isinstance(frame, RawRGBFrame):
+        p = y * frame.stride + x * 4
+        b = frame.rgbx_bytes
+        return b[p], b[p + 1], b[p + 2]
+    px = frame.getpixel((x, y))
+    return px[0], px[1], px[2]
+
+
+def detect_black_dialog_box(frame: Any) -> tuple[int, int, int, int] | None:
+    """Detect a pure-black Journeys in Middle-earth dialog box of any size.
+
+    Returns (left, top, right, bottom) cropped slightly inside the border, or
+    None if no black dialog box containing light text is visible.
+    """
+    w, h = frame.size
+    if w < 100 or h < 100:
+        return None
+
+    step = max(1, min(w, h) // 250)
+    sw, sh = w // step, h // step
+    if sw < 20 or sh < 20:
+        return None
+
+    is_raw = isinstance(frame, RawRGBFrame)
+    raw_buf = frame.rgbx_bytes if is_raw else None
+    raw_stride = frame.stride if is_raw else 0
+    pix = None if is_raw else frame.load()
+
+    # Ignore top/bottom HUD strips
+    y_min = int(sh * 0.07)
+    y_max = int(sh * 0.89)
+
+    grid: list[bytearray] = []
+    row_black = [0] * sh
+    for sy in range(sh):
+        row = bytearray(sw)
+        if y_min <= sy < y_max:
+            y = sy * step
+            cnt = 0
+            if is_raw:
+                assert raw_buf is not None
+                row_off = y * raw_stride
+                for sx in range(sw):
+                    p = row_off + (sx * step) * 4
+                    if raw_buf[p] <= 14 and raw_buf[p + 1] <= 14 and raw_buf[p + 2] <= 14:
+                        row[sx] = 1
+                        cnt += 1
+            else:
+                assert pix is not None
+                for sx in range(sw):
+                    rgb = pix[sx * step, y]
+                    if rgb[0] <= 14 and rgb[1] <= 14 and rgb[2] <= 14:
+                        row[sx] = 1
+                        cnt += 1
+            row_black[sy] = cnt
+        grid.append(row)
+
+    # Seed rows where >= 18% of screen width is pure black; bridge dense text rows inside a box
+    seed_thresh = int(sw * 0.18)
+    max_gap = max(2, int(sh * 0.06))
+    min_band_h = max(4, int(sh * 0.05))
+
+    bands: list[tuple[int, int]] = []
+    start: int | None = None
+    last_seed: int | None = None
+    for sy in range(y_min, y_max):
+        if row_black[sy] >= seed_thresh:
+            if start is None:
+                start = sy
+            last_seed = sy
+        elif start is not None and last_seed is not None and (sy - last_seed) > max_gap:
+            if (last_seed + 1) - start >= min_band_h:
+                bands.append((start, last_seed + 1))
+            start = None
+            last_seed = None
+    if start is not None and last_seed is not None and (last_seed + 1) - start >= min_band_h:
+        bands.append((start, last_seed + 1))
+
+    best_box: tuple[int, int, int, int] | None = None
+    best_area = 0
+    for by1, by2 in bands:
+        bh = by2 - by1
+        col_thresh = bh * 0.40
+        cur_l: int | None = None
+        best_l, best_r = 0, 0
+        for sx in range(sw):
+            col_cnt = 0
+            for sy in range(by1, by2):
+                col_cnt += grid[sy][sx]
+            if col_cnt >= col_thresh:
+                if cur_l is None:
+                    cur_l = sx
+            else:
+                if cur_l is not None:
+                    if sx - cur_l > best_r - best_l:
+                        best_l, best_r = cur_l, sx
+                    cur_l = None
+        if cur_l is not None and sw - cur_l > best_r - best_l:
+            best_l, best_r = cur_l, sw
+
+        bw = best_r - best_l
+        # Reject tiny strips and full-screen black fades/loading screens
+        if bw < int(sw * 0.20) or bw > int(sw * 0.95):
+            continue
+
+        # Refine top/bottom strictly inside [best_l, best_r)
+        row_inner_thresh = bw * 0.18
+        ry1, ry2 = by1, by2
+        while ry1 > y_min and sum(grid[ry1 - 1][best_l:best_r]) >= row_inner_thresh:
+            ry1 -= 1
+        while ry1 < ry2 and sum(grid[ry1][best_l:best_r]) < row_inner_thresh:
+            ry1 += 1
+        while ry2 < y_max and sum(grid[ry2][best_l:best_r]) >= row_inner_thresh:
+            ry2 += 1
+        while ry2 > ry1 and sum(grid[ry2 - 1][best_l:best_r]) < row_inner_thresh:
+            ry2 -= 1
+
+        rh = ry2 - ry1
+        if rh < min_band_h or rh > int(sh * 0.84):
+            continue
+
+        total_cells = bw * rh
+        black_cells = sum(sum(grid[sy][best_l:best_r]) for sy in range(ry1, ry2))
+        if black_cells < total_cells * 0.45:
+            continue
+
+        # Confirm light-colored text exists inside the black box (ignore empty black panels)
+        bright_cells = 0
+        for sy in range(ry1, ry2):
+            y = sy * step
+            if is_raw:
+                assert raw_buf is not None
+                row_off = y * raw_stride
+                for sx in range(best_l, best_r):
+                    p = row_off + (sx * step) * 4
+                    if raw_buf[p] >= 125 and raw_buf[p + 1] >= 125 and raw_buf[p + 2] >= 125:
+                        bright_cells += 1
+            else:
+                assert pix is not None
+                for sx in range(best_l, best_r):
+                    rgb = pix[sx * step, y]
+                    if rgb[0] >= 125 and rgb[1] >= 125 and rgb[2] >= 125:
+                        bright_cells += 1
+        if bright_cells < max(3, int(total_cells * 0.0015)):
+            continue
+
+        area = bw * rh
+        if area > best_area:
+            best_area = area
+            pad = max(3, int(min(w, h) * 0.005))
+            x1 = min(w - 1, best_l * step + pad)
+            y1 = min(h - 1, ry1 * step + pad)
+            x2 = max(x1 + 1, min(w, best_r * step - pad))
+            y2 = max(y1 + 1, min(h, ry2 * step - pad))
+            best_box = (x1, y1, x2, y2)
+
+    return best_box
+
+
+def box_visual_signature(frame: Any, box: tuple[int, int, int, int]) -> str:
+    """Fast coarse signature of a dialog box so unchanged frames skip OCR completely."""
+    x1, y1, x2, y2 = box
+    bw = max(1, x2 - x1)
+    bh = max(1, y2 - y1)
+    h = hashlib.blake2b(digest_size=12)
+    # Quantize dimensions slightly so 1-2px jitter doesn't retrigger
+    h.update(f"{x1 // 8},{y1 // 8},{bw // 8},{bh // 8}:".encode("ascii"))
+
+    cols, rows = 32, 16
+    bits = bytearray(cols * rows)
+    idx = 0
+    for ry in range(rows):
+        py = y1 + (ry * bh) // rows
+        for rx in range(cols):
+            px = x1 + (rx * bw) // cols
+            r, g, b = _sample_rgb(frame, px, py)
+            # Coarse 4-level brightness bucket (ignores subtle compression jitter)
+            luma = (77 * r + 150 * g + 29 * b) >> 8
+            bits[idx] = 1 if luma >= 90 else 0
+            idx += 1
+    h.update(bits)
+    return h.hexdigest()
 
 
 def crop_region(image: Image.Image, cfg: CaptureConfig) -> Image.Image:
@@ -169,13 +364,27 @@ class TesseractOCR:
         frame: Any,
         *,
         debug_save_path: Path | None = None,
+        box: tuple[int, int, int, int] | None = None,
+        require_black_box: bool = False,
     ) -> str:
+        resolved_box = box
+        if resolved_box is None and self._capture_cfg.auto_detect_black_box:
+            resolved_box = detect_black_dialog_box(frame)
+        if require_black_box and resolved_box is None:
+            return ""
+
         if isinstance(frame, RawRGBFrame):
-            image_bytes = frame.to_grayscale_pgm(self._capture_cfg, self._ocr_cfg)
+            image_bytes = frame.to_grayscale_pgm(
+                self._capture_cfg, self._ocr_cfg, box=resolved_box
+            )
             if debug_save_path is not None:
                 debug_save_path.with_suffix(".pgm").write_bytes(image_bytes)
         else:
-            cropped = crop_region(frame, self._capture_cfg)
+            cropped = (
+                frame.crop(resolved_box)
+                if resolved_box is not None
+                else crop_region(frame, self._capture_cfg)
+            )
             processed = preprocess_for_ocr(cropped, self._ocr_cfg)
 
             if debug_save_path is not None:

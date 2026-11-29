@@ -1,9 +1,16 @@
 import unittest
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from jime_reader.config import CaptureConfig, OcrConfig
-from jime_reader.ocr import RawRGBFrame, clean_ocr_text, crop_region, preprocess_for_ocr
+from jime_reader.ocr import (
+    RawRGBFrame,
+    box_visual_signature,
+    clean_ocr_text,
+    crop_region,
+    detect_black_dialog_box,
+    preprocess_for_ocr,
+)
 
 
 class TestOcr(unittest.TestCase):
@@ -50,6 +57,51 @@ class TestOcr(unittest.TestCase):
         pixels = pgm.split(b"\n", 3)[3]
         self.assertEqual(len(pixels), 20 * 20)
         self.assertGreater(pixels[0], 200)
+
+    def test_detect_black_dialog_box_various_sizes(self) -> None:
+        # 1. Medium story box on dark-brown leather background
+        img = Image.new("RGB", (800, 450), color=(35, 22, 16))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((140, 65, 660, 175), fill=(2, 2, 2))
+        draw.rectangle((220, 100, 580, 110), fill=(230, 225, 210))
+        draw.rectangle((260, 130, 540, 140), fill=(230, 225, 210))
+        box = detect_black_dialog_box(img)
+        self.assertIsNotNone(box)
+        assert box is not None
+        self.assertLess(abs(box[0] - 140), 15)
+        self.assertLess(abs(box[1] - 65), 15)
+        self.assertLess(abs(box[2] - 660), 15)
+        self.assertLess(abs(box[3] - 175), 15)
+
+        # 2. Tall chapter box (65% height)
+        tall = Image.new("RGB", (800, 450), color=(35, 22, 16))
+        tdraw = ImageDraw.Draw(tall)
+        tdraw.rectangle((100, 50, 700, 340), fill=(1, 1, 1))
+        for y in range(80, 310, 30):
+            tdraw.rectangle((160, y, 640, y + 8), fill=(235, 230, 215))
+        tbox = detect_black_dialog_box(tall)
+        self.assertIsNotNone(tbox)
+        assert tbox is not None
+        self.assertGreater(tbox[3] - tbox[1], 240)
+
+        # 3. Empty black box (no bright text) -> ignored
+        empty = Image.new("RGB", (800, 450), color=(35, 22, 16))
+        ImageDraw.Draw(empty).rectangle((140, 65, 660, 175), fill=(2, 2, 2))
+        self.assertIsNone(detect_black_dialog_box(empty))
+
+        # 4. Full-screen black loading screen -> ignored
+        full_black = Image.new("RGB", (800, 450), color=(0, 0, 0))
+        ImageDraw.Draw(full_black).rectangle((300, 200, 500, 220), fill=(240, 240, 240))
+        self.assertIsNone(detect_black_dialog_box(full_black))
+
+    def test_box_visual_signature_detects_text_change(self) -> None:
+        img1 = Image.new("RGB", (600, 300), color=(2, 2, 2))
+        ImageDraw.Draw(img1).rectangle((100, 60, 500, 80), fill=(240, 240, 240))
+        img2 = Image.new("RGB", (600, 300), color=(2, 2, 2))
+        ImageDraw.Draw(img2).rectangle((100, 180, 500, 200), fill=(240, 240, 240))
+        box = (50, 30, 550, 270)
+        self.assertEqual(box_visual_signature(img1, box), box_visual_signature(img1, box))
+        self.assertNotEqual(box_visual_signature(img1, box), box_visual_signature(img2, box))
 
 
 if __name__ == "__main__":

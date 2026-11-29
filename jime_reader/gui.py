@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import getpass
 import os
 from pathlib import Path
-import shutil
 import signal
-import subprocess
 import sys
 import threading
 import traceback
@@ -17,7 +14,7 @@ from .capture import CaptureError, ScreenCapture, create_capture
 from .cli import ReaderSession
 from .config import AppConfig, config_dir
 from .ocr import OcrError, TesseractOCR
-from .trigger import discover_evdev_devices, pid_file_path, resolve_input_code, run_evdev_loop
+from .trigger import pid_file_path
 from .tts import Speaker, TtsError
 
 SAMPLE_LINE = "The Road goes ever on and on, down from the door where it began."
@@ -61,10 +58,10 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
 
     state: dict[str, Any] = {
         "running": False,
+        "auto_watch": True,
         "capture": None,
         "session": None,
         "stop_event": None,
-        "evdev_thread": None,
     }
 
     def _box_append(box: Any, child: Any) -> None:
@@ -97,18 +94,14 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
     def _on_sigusr1() -> bool:
         sess = state.get("session")
         if sess is not None:
-            sess.schedule_read(delay=0.0)
+            threading.Thread(target=lambda: sess.read_now(force=True), daemon=True).start()
         return True
 
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, _on_sigusr1)
 
     def _build_window(app: Any) -> Any:
-        if gtk_major == 4:
-            win = Gtk.ApplicationWindow(application=app, title="Journeys in Middle-earth Reader")
-            win.set_default_size(520, 440)
-        else:
-            win = Gtk.ApplicationWindow(application=app, title="Journeys in Middle-earth Reader")
-            win.set_default_size(520, 440)
+        win = Gtk.ApplicationWindow(application=app, title="Journeys in Middle-earth Reader")
+        win.set_default_size(520, 420)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         _set_margins(root, 16)
@@ -127,7 +120,10 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
             label=(
                 "\n".join(init_errors)
                 if init_errors
-                else f"Voice ready: {voice_name}\nClick 'Start Narrating' and pick the game window."
+                else (
+                    f"Voice ready: {voice_name}\n"
+                    "Click 'Start Narrating' and pick the Journeys in Middle-earth window."
+                )
             )
         )
         status_label.set_xalign(0.0)
@@ -155,27 +151,20 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
             _box_append(btn_row, b)
         _box_append(root, btn_row)
 
-        # Secondary options row (delay + pick new window)
-        opt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        delay_label = Gtk.Label(label=f"Click delay: {cfg.trigger.delay_seconds:.1f}s")
-        delay_adj = Gtk.Adjustment(
-            value=cfg.trigger.delay_seconds,
-            lower=0.0,
-            upper=3.0,
-            step_increment=0.1,
-            page_increment=0.5,
-            page_size=0.0,
-        )
-        delay_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=delay_adj)
-        delay_scale.set_draw_value(False)
-        delay_scale.set_hexpand(True)
+        # Options row (auto-watch checkbox + pick different window)
+        opt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        auto_check = Gtk.CheckButton(label="Auto-read black story boxes")
+        auto_check.set_active(True)
 
-        def _on_delay_changed(_scale: Any) -> None:
-            val = round(delay_adj.get_value(), 1)
-            cfg.trigger.delay_seconds = val
-            delay_label.set_text(f"Click delay: {val:.1f}s")
+        def _on_auto_toggled(btn: Any) -> None:
+            state["auto_watch"] = bool(btn.get_active())
+            if state["running"]:
+                if state["auto_watch"]:
+                    set_status("Watching for black story boxes! Just play — dialogs read automatically.")
+                else:
+                    set_status("Auto-read paused. Click 'Read Now' whenever you want to narrate.")
 
-        delay_scale.connect("value-changed", _on_delay_changed)
+        auto_check.connect("toggled", _on_auto_toggled)
 
         reset_win_btn = Gtk.Button(label="Pick Different Window")
 
@@ -186,62 +175,14 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
 
         reset_win_btn.connect("clicked", _on_reset_portal)
 
-        _box_append(opt_row, delay_label)
         if gtk_major == 4:
-            opt_row.append(delay_scale)
+            auto_check.set_hexpand(True)
+            opt_row.append(auto_check)
+            opt_row.append(reset_win_btn)
         else:
-            opt_row.pack_start(delay_scale, True, True, 0)
-        _box_append(opt_row, reset_win_btn)
+            opt_row.pack_start(auto_check, True, True, 0)
+            opt_row.pack_start(reset_win_btn, False, False, 0)
         _box_append(root, opt_row)
-
-        # Right-click permission helper (only if /dev/input isn't readable yet)
-        has_evdev = bool(discover_evdev_devices())
-        if not has_evdev:
-            perm_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            perm_label = Gtk.Label(
-                label=(
-                    "Right-click auto-read needs one-time permission (or use 'Read Now' / shortcut)."
-                )
-            )
-            perm_label.set_xalign(0.0)
-            _set_wrap(perm_label)
-            perm_btn = Gtk.Button(label="Enable Right-Click")
-
-            def _on_enable_right_click(_btn: Any) -> None:
-                if not shutil.which("pkexec"):
-                    set_status(
-                        "pkexec not found. Run once in a terminal: sudo usermod -aG input $USER"
-                    )
-                    return
-                perm_btn.set_sensitive(False)
-                user = getpass.getuser()
-
-                def _run_pkexec() -> None:
-                    proc = subprocess.run(
-                        ["pkexec", "usermod", "-aG", "input", user],
-                        capture_output=True,
-                        check=False,
-                    )
-                    if proc.returncode == 0:
-                        set_status(
-                            "Right-click permission enabled! Log out and log back in once to activate it."
-                        )
-                    else:
-                        err = proc.stderr.decode("utf-8", "replace").strip()
-                        set_status(f"Could not update group permission: {err or 'cancelled'}")
-                        GLib.idle_add(perm_btn.set_sensitive, True)
-
-                threading.Thread(target=_run_pkexec, daemon=True).start()
-
-            perm_btn.connect("clicked", _on_enable_right_click)
-            if gtk_major == 4:
-                perm_label.set_hexpand(True)
-                perm_box.append(perm_label)
-                perm_box.append(perm_btn)
-            else:
-                perm_box.pack_start(perm_label, True, True, 0)
-                perm_box.pack_start(perm_btn, False, False, 0)
-            _box_append(root, perm_box)
 
         # Text preview box
         preview_heading = Gtk.Label(label="Last narrated text:")
@@ -317,43 +258,24 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
                     state["stop_event"] = stop_ev
                     state["running"] = True
 
-                    # Write PID so keyboard shortcut `--trigger-now` (SIGUSR1) finds us
+                    # Write PID so keyboard shortcut `--trigger-now` (SIGUSR1) works too
                     pid_file_path().write_text(str(os.getpid()), encoding="utf-8")
 
                     GLib.idle_add(start_btn.set_label, "Stop Narrating")
                     GLib.idle_add(start_btn.set_sensitive, True)
                     GLib.idle_add(read_btn.set_sensitive, True)
 
-                    if discover_evdev_devices():
-                        trigger_code = resolve_input_code(cfg.trigger.button)
-                        exit_code = (
-                            resolve_input_code(cfg.trigger.exit_key)
-                            if cfg.trigger.exit_key
-                            else None
-                        )
+                    if state["auto_watch"]:
                         set_status(
-                            f"Listening! Right-click in-game to narrate (F9 stops, delay {cfg.trigger.delay_seconds:.1f}s)."
+                            "Watching for black story boxes! Just play — dialogs read automatically."
                         )
-
-                        def _evdev_bg() -> None:
-                            try:
-                                run_evdev_loop(
-                                    trigger_code=trigger_code,
-                                    exit_code=exit_code,
-                                    on_trigger=sess.schedule_read,
-                                    stop_event=stop_ev,
-                                )
-                            finally:
-                                if state["running"]:
-                                    stop_session()
-
-                        t = threading.Thread(target=_evdev_bg, daemon=True)
-                        state["evdev_thread"] = t
-                        t.start()
                     else:
                         set_status(
-                            "Connected to window! Click 'Read Now' or trigger your desktop shortcut."
+                            "Connected to window! Click 'Read Now' whenever you want to narrate."
                         )
+
+                    # Run Auto-Watch loop in this background thread until Stop is clicked
+                    sess.run_watch_loop(stop_ev, is_enabled=lambda: bool(state["auto_watch"]))
                 except CaptureError as exc:
                     set_status(f"Capture cancelled or failed: {exc}")
                     GLib.idle_add(start_btn.set_sensitive, True)
@@ -373,7 +295,7 @@ def launch_gui(cfg: AppConfig, *, debug_save: Path | None = None, verbose: bool 
         def _on_read_clicked(_btn: Any) -> None:
             sess = state["session"]
             if sess is not None:
-                sess.schedule_read(delay=0.0)
+                threading.Thread(target=lambda: sess.read_now(force=True), daemon=True).start()
 
         def _on_stop_voice(_btn: Any) -> None:
             if speaker is not None:
