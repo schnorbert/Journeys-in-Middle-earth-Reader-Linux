@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Direct launcher script (no pip/venv installation required)."""
+
+import sys
+
+from jime_reader.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

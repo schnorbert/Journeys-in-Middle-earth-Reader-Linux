@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jime-reader"
+version = "0.1.0"
+description = "Linux OCR + offline Piper TTS narrator for The Lord of the Rings: Journeys in Middle-earth"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "Pillow>=10.0",
+]
+
+[project.scripts]
+jime-reader = "jime_reader.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jime_reader*"]
